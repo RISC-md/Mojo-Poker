@@ -58,4 +58,4 @@ always_comb begin
         default : next_state = IDLE;
     endcase
 end
-
+endmodule
