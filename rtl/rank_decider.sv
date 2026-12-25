@@ -180,6 +180,11 @@ always_ff @(posedge clk or negedge rst_n) begin
                         straight_flush_mask[i] <= 0;
                     end
                 end
+                
+                if (straight_mask[3] && ({deck.spades[12], deck.spades[3:0]} == '1 || {deck.clubs[12], deck.clubs[3:0]} == '1 || {deck.diamonds[12], deck.diamonds[3:0]} == '1 || {deck.hearts[12], deck.hearts[3:0]} == '1)) begin
+                    straight_mask[3] <= 1;
+                    category_mask[8] <= 1;
+                end
             end else begin
                 category_mask[8] <= 0;
             end
