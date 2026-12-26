@@ -11,7 +11,7 @@ module rank_decider(
     output logic done
 );
 
-logic[2:0] curr_valid;
+logic[3:0] curr_valid;
 
 logic [12:0] rank_mask;
 logic [12:0][2:0] rank_count;
@@ -198,6 +198,7 @@ logic [12:0] flush_13_s3;
 logic [12:0] rank_mask_s3;
 logic [12:0] quad_mask_s3;
 always_ff @(posedge clk) begin
+    automatic logic straight_flush_detected = 0;
     pair_mask_s3 <= pair_mask;
     category_mask_s3 <= category_mask;
     trip_mask_s3 <= trip_mask;
@@ -225,6 +226,7 @@ always_ff @(posedge clk) begin
         for (int i = 11; i >= 4; i--) begin
             if (straight_mask[i] && flush_13[i-:5] == '1) begin
                 straight_flush_mask[i] <= 1;
+                straight_flush_detected = 1;
             end else begin
                 straight_flush_mask[i] <= 0;
             end
@@ -232,10 +234,13 @@ always_ff @(posedge clk) begin
 
         if (straight_mask[3] && {flush_13[12], flush_13[3:0]} == '1) begin
             straight_flush_mask[3] <= 1;
+            straight_flush_detected = 1;
         end else begin
             straight_flush_mask[3] <= 0;
         end
-
+        
+        category_mask_s3[8] <= straight_flush_detected; 
+        
         // This is specfic for royal flushes
         if (straight_mask[12] && flush_13[12:8] == '1) begin
             category_mask_s3[9] <= 1;
@@ -248,268 +253,290 @@ always_ff @(posedge clk) begin
     end
 end
 
-// Pipeline Stage 4: Compute the final best rank and best 5 out of the 7 cards the current player has at their disposal
+// Pipeline Stage 4: Compute each possible rank cards of 5
 
+always_ff @(posedge clk) begin
+    if (!rst_n) begin
+        curr_valid[3] <= 0;
+    end else begin
+        curr_valid[3] <= curr_valid[2];
+    end
+end
+
+logic [4:0][3:0] high_five;
+logic [4:0][3:0] pair_five;
+logic [4:0][3:0] two_pair_five;
+logic [4:0][3:0] trip_five;
+logic [4:0][3:0] straight_five;
+logic [4:0][3:0] flush_five;
+logic [4:0][3:0] full_house_five;
+logic [4:0][3:0] quad_five;
+logic [4:0][3:0] straight_flush_five;
+logic [4:0][3:0] royal_flush_five;
+logic [9:0] category_mask_s4;
+always_ff @(posedge clk) begin
+    automatic logic [1:0] full_found = '0;
+    automatic logic[4:0] flush_found = '0;
+    automatic logic[1:0] trip_found = '0;
+    automatic logic[2:0] two_pair_found = '0;
+    automatic logic [1:0] two_pairs_inc = '0; // Used for getting two pair kickers, this allows for kickers to be correctly computed even when the kicker is a part of another pair on board
+    automatic logic[2:0] pair_found = '0;
+    automatic logic[4:0] high_found = '0;
+    
+    // Default values
+    high_five <= '0;
+    pair_five <= '0;
+    two_pair_five <= '0;
+    trip_five <= '0;
+    straight_five <= '0;
+    flush_five <= '0;
+    full_house_five <= '0;
+    quad_five <= '0;
+    straight_flush_five <= '0;
+    
+    category_mask_s4 <= category_mask_s3; // Register as needed for last stage
+    
+    // Royal flush
+    royal_flush_five <= {4'd14, 4'd13, 4'd12, 4'd11, 4'd10};
+    
+    // Calculate straight flush hand
+    for (int i = 11; i >= 3; i--) begin
+        if (straight_flush_mask[i]) begin
+            straight_flush_five <= {4'(i + 2), 4'(i + 1), 4'(i), 4'(i - 1), 4'(i - 2)};
+            break;
+        end
+    end
+    
+    // Calculate quads hand
+    for (int i = 12; i >= 0; i--) begin
+        if (quad_mask_s3[i]) begin
+            quad_five[4:1] <= {4{4'(i + 2)}};
+            break;
+        end
+    end
+    
+    // Calculate quads kicker
+    for (int i = 12; i >= 0; i--) begin
+        if (quad_mask_s3[i] != rank_mask_s3[i]) begin
+            quad_five[0] <= 4'(i + 2);
+            break;
+        end
+    end
+    
+    // Full house calculation
+    if ($countones(trip_mask_s3) > 1) begin // If 
+        for (int i = 12; i >= 0; i--) begin
+            if (!full_found[1]) begin
+                if (trip_mask_s3[i]) begin
+                    full_house_five[4:2] <= {3{4'(i + 2)}};
+                    full_found[1] = 1;
+                end
+            end else if (!full_found[0]) begin
+                if (trip_mask_s3[i]) begin
+                    full_house_five[1:0] <= {2{4'(i + 2)}};
+                    full_found[0] = 1;
+                end
+            end
+        end
+    end else begin
+        for (int i = 12; i >= 0; i--) begin
+            if (!full_found[1]) begin
+                if (trip_mask_s3[i]) begin
+                    full_house_five[4:2] <= {3{4'(i + 2)}};
+                    full_found[1] = 1;
+                end
+            end
+        end
+
+        for (int i = 12; i >= 0; i--) begin
+            if (!full_found[0]) begin
+                if (pair_mask_s3[i]) begin
+                    full_house_five[1:0] <= {2{4'(i + 2)}};
+                    full_found[0] = 1;
+                end
+            end
+        end
+    end
+
+    // Calculate flush hand
+    for (int i = 12; i >= 0; i--) begin
+        if (flush_13_s3[i]) begin
+            if (!flush_found[4]) begin
+                flush_five[4] <= 4'(i + 2);
+                flush_found[4] = 1;
+            end else if (!flush_found[3]) begin
+                flush_five[3] <= 4'(i + 2);
+                flush_found[3] = 1;
+            end else if (!flush_found[2]) begin
+                flush_five[2] <= 4'(i + 2);
+                flush_found[2] = 1;
+            end else if (!flush_found[1]) begin
+                flush_five[1] <= 4'(i + 2);
+                flush_found[1] = 1;
+            end else if (!flush_found[0]) begin
+                flush_five[0] <= 4'(i + 2);
+                flush_found[0] = 1;
+            end
+        end
+    end
+    
+    // Calculate straight
+    for (int i = 12; i >= 3; i--) begin
+        if (straight_mask_s3[i]) begin
+            straight_five <= {4'(i + 2), 4'(i + 1), 4'(i), 4'(i - 1), 4'(i - 2)};
+            break;
+        end
+    end
+    
+    // Calculate trips
+    for (int i = 12; i >= 0; i--) begin
+        if (trip_mask_s3[i]) begin
+            trip_five[4:2] <= {3{4'(i + 2)}};
+            break;
+        end
+    end
+    
+    // Calculate trips kickers
+    for (int i = 12; i >= 0; i--) begin
+        if (trip_mask_s3[i] != rank_mask_s3[i]) begin
+            if (!trip_found[1]) begin
+                trip_five[1] <= 4'(i + 2);
+                trip_found[1] = 1;
+            end else if (!trip_found[0]) begin
+                trip_five[0] <= 4'(i + 2);
+                trip_found[0] = 1;
+            end
+        end
+    end
+    
+    // Calculate two pair
+    for (int i = 12; i >= 0; i--) begin
+        if (pair_mask_s3[i]) begin
+            if (!two_pair_found[2]) begin
+                two_pair_five[4:3] <= {2{4'(i + 2)}};
+                two_pair_found[2] = 1;
+            end else if (!two_pair_found[1]) begin
+                two_pair_five[2:1] <= {2{4'(i + 2)}};
+                two_pair_found[1] = 1;
+            end
+        end
+    end
+    
+    // Find two pair kickers
+    for (int i = 12; i >= 0; i--) begin
+        if (!two_pair_found[0]) begin
+            if (pair_mask_s3[i]) begin
+                two_pairs_inc = two_pairs_inc + 1;
+                if (two_pairs_inc == 2'd3) begin
+                    two_pair_five[0] <= 4'(i + 2);
+                    two_pair_found[0] = 1;
+                end
+            end else if (rank_mask_s3[i] != pair_mask_s3[i]) begin
+                two_pair_five[0] <= 4'(i + 2);
+                two_pair_found[0] = 1;
+            end
+        end
+    end
+    
+    // Compute pair
+    for (int i = 12; i >= 0; i--) begin
+        if (pair_mask_s3[i]) begin
+            pair_five[4:3] <= {2{4'(i + 2)}};
+            break;
+        end
+    end
+    
+    // Compute pair kickers
+    for (int i = 12; i >= 0; i--) begin
+        if (pair_mask_s3[i] != rank_mask_s3[i]) begin
+            if (!pair_found[2]) begin
+                pair_five[2] <= 4'(i + 2);
+                pair_found[2] = 1;
+            end else if (!pair_found[1]) begin
+                pair_five[1] <= 4'(i + 2);
+                pair_found[1] = 1;
+            end else if (!pair_found[0]) begin
+                pair_five[0] <= 4'(i + 2);
+                pair_found[0] = 1;
+            end
+        end
+    end
+    
+    // Calculate for high card
+    for (int i = 12; i >= 0; i--) begin
+        if (rank_mask_s3[i]) begin
+            if (!high_found[4]) begin
+                high_five[4] <= 4'(i + 2);
+                high_found[4] = 1;
+            end else if (!high_found[3]) begin
+                high_five[3] <= 4'(i + 2);
+                high_found[3] = 1;
+            end else if (!high_found[2]) begin
+                high_five[2] <= 4'(i + 2);
+                high_found[2] = 1;
+            end else if (!high_found[1]) begin
+                high_five[1] <= 4'(i + 2);
+                high_found[1] = 1;
+            end else if (!high_found[0]) begin
+                high_five[0] <= 4'(i + 2);
+                high_found[0] = 1;
+            end
+        end
+    end
+end
+
+// Pipeline Stage 5: Register best hands based on best rank
 always_ff @(posedge clk) begin
     if (!rst_n) begin
         done <= 0;
     end else begin
-        done <= curr_valid[2];
+        done <= curr_valid[3];
     end
 end
 
 always_ff @(posedge clk) begin
+    rank <= HIGH_CARD;
+    best_five <= '0;
     case(1'b1)
-        category_mask_s3[9] : begin
+        category_mask_s4[9] : begin
             rank <= ROYAL_FLUSH;
-            best_five <= {4'd14, 4'd13, 4'd12, 4'd11, 4'd10};
+            best_five <= royal_flush_five;
         end
-        $countones(straight_flush_mask) > 0 : begin
+        category_mask_s4[8] : begin
             rank <= STRAIGHT_FLUSH;
-            case(1'b1)
-                straight_flush_mask[11] : best_five <= {4'd13, 4'd12, 4'd11, 4'd10, 4'd9};
-                straight_flush_mask[10] : best_five <= {4'd12, 4'd11, 4'd10, 4'd9, 4'd8};
-                straight_flush_mask[9] : best_five <= {4'd11, 4'd10, 4'd9, 4'd8, 4'd7};
-                straight_flush_mask[8] : best_five <= {4'd10, 4'd9, 4'd8, 4'd7, 4'd6};
-                straight_flush_mask[7] : best_five <= {4'd9, 4'd8, 4'd7, 4'd6, 4'd5};
-                straight_flush_mask[6] : best_five <= {4'd8, 4'd7, 4'd6, 4'd5, 4'd4};
-                straight_flush_mask[5] : best_five <= {4'd7, 4'd6, 4'd5, 4'd4, 4'd3};
-                straight_flush_mask[4] : best_five <= {4'd6, 4'd5, 4'd4, 4'd3, 4'd2};
-                straight_flush_mask[3] : best_five <= {4'd5, 4'd4, 4'd3, 4'd2, 4'd14};
-            endcase
+            best_five <= straight_flush_five;
         end
-        category_mask_s3[7] : begin
-            automatic logic found = 0;
+        category_mask_s4[7] : begin
             rank <= QUADS;
-
-            unique case(1'b1)
-                quad_mask_s3[12] : best_five[4:1] <= {4{4'd14}};
-                quad_mask_s3[11] : best_five[4:1] <= {4{4'd13}};
-                quad_mask_s3[10] : best_five[4:1] <= {4{4'd12}};
-                quad_mask_s3[9] : best_five[4:1] <= {4{4'd11}};
-                quad_mask_s3[8] : best_five[4:1] <= {4{4'd10}};
-                quad_mask_s3[7] : best_five[4:1] <= {4{4'd9}};
-                quad_mask_s3[6] : best_five[4:1] <= {4{4'd8}};
-                quad_mask_s3[5] : best_five[4:1] <= {4{4'd7}};
-                quad_mask_s3[4] : best_five[4:1] <= {4{4'd6}};
-                quad_mask_s3[3] : best_five[4:1] <= {4{4'd5}};
-                quad_mask_s3[2] : best_five[4:1] <= {4{4'd4}};
-                quad_mask_s3[1] : best_five[4:1] <= {4{4'd3}};
-                quad_mask_s3[0] : best_five[4:1] <= {4{4'd2}};
-            endcase
-
-            // Anytime you see a loop like this (when we do quads, trips, two pair, pair, and high card) its to know if we have ties we can see who wins based off the kickers
-            for (int i = 12; i >= 0; i--) begin
-                if (!found && quad_mask_s3[i] != rank_mask_s3[i]) begin
-                    best_five[0] <= 4'(i + 2);
-                    found = 1;
-                end
-            end
+            best_five <= quad_five;
         end
-        category_mask_s3[6] : begin
-            automatic logic [1:0] found = '0;
+        category_mask_s4[6] : begin
             rank <= FULL_HOUSE;
-
-            if ($countones(trip_mask_s3) > 1) begin
-                for (int i = 12; i >= 0; i--) begin
-                    if (!found[1]) begin
-                        if (trip_mask_s3[i]) begin
-                            best_five[4:2] <= {3{4'(i + 2)}};
-                            found[1] = 1;
-                        end
-                    end else if (!found[0]) begin
-                        if (trip_mask_s3[i]) begin
-                            best_five[1:0] <= {2{4'(i + 2)}};
-                            found[0] = 1;
-                        end
-                    end
-                end
-            end else begin
-                for (int i = 12; i >= 0; i--) begin
-                    if (!found[1]) begin
-                        if (trip_mask_s3[i]) begin
-                            best_five[4:2] <= {3{4'(i + 2)}};
-                            found[1] = 1;
-                        end
-                    end
-                end
-
-                for (int i = 12; i >= 0; i--) begin
-                    if (!found[0]) begin
-                        if (pair_mask_s3[i]) begin
-                            best_five[1:0] <= {2{4'(i + 2)}};
-                            found[0] = 1;
-                        end
-                    end
-                end
-            end
+            best_five <= full_house_five;
         end
-        category_mask_s3[5] : begin
-            automatic logic[4:0] found = '0;
+        category_mask_s4[5] : begin
             rank <= FLUSH;
-
-            for (int i = 12; i >= 0; i--) begin
-                if (flush_13_s3[i]) begin
-                    if (!found[4]) begin
-                        best_five[4] <= 4'(i + 2);
-                        found[4] = 1;
-                    end else if (!found[3]) begin
-                        best_five[3] <= 4'(i + 2);
-                        found[3] = 1;
-                    end else if (!found[2]) begin
-                        best_five[2] <= 4'(i + 2);
-                        found[2] = 1;
-                    end else if (!found[1]) begin
-                        best_five[1] <= 4'(i + 2);
-                        found[1] = 1;
-                    end else if (!found[0]) begin
-                        best_five[0] <= 4'(i + 2);
-                        found[0] = 1;
-                    end
-                end
-            end
+            best_five <= flush_five;
         end
-        category_mask_s3[4] : begin
+        category_mask_s4[4] : begin
             rank <= STRAIGHT;
-
-            case(1'b1)
-                straight_mask_s3[12] : best_five <= {4'd14, 4'd13, 4'd12, 4'd11, 4'd10};
-                straight_mask_s3[11] : best_five <= {4'd13, 4'd12, 4'd11, 4'd10, 4'd9};
-                straight_mask_s3[10] : best_five <= {4'd12, 4'd11, 4'd10, 4'd9, 4'd8};
-                straight_mask_s3[9] : best_five <= {4'd11, 4'd10, 4'd9, 4'd8, 4'd7};
-                straight_mask_s3[8] : best_five <= {4'd10, 4'd9, 4'd8, 4'd7, 4'd6};
-                straight_mask_s3[7] : best_five <= {4'd9, 4'd8, 4'd7, 4'd6, 4'd5};
-                straight_mask_s3[6] : best_five <= {4'd8, 4'd7, 4'd6, 4'd5, 4'd4};
-                straight_mask_s3[5] : best_five <= {4'd7, 4'd6, 4'd5, 4'd4, 4'd3};
-                straight_mask_s3[4] : best_five <= {4'd6, 4'd5, 4'd4, 4'd3, 4'd2};
-                straight_mask_s3[3] : best_five <= {4'd5, 4'd4, 4'd3, 4'd2, 4'd14};
-            endcase
+            best_five <= straight_five;
         end
-        category_mask_s3[3] : begin
-            automatic logic[1:0] found = '0;
+        category_mask_s4[3] : begin
             rank <= TRIPS;
-
-            case(1'b1)
-                trip_mask_s3[12] : best_five[4:2] <= {3{4'd14}};
-                trip_mask_s3[11] : best_five[4:2] <= {3{4'd13}};
-                trip_mask_s3[10] : best_five[4:2] <= {3{4'd12}};
-                trip_mask_s3[9] : best_five[4:2] <= {3{4'd11}};
-                trip_mask_s3[8] : best_five[4:2] <= {3{4'd10}};
-                trip_mask_s3[7] : best_five[4:2] <= {3{4'd9}};
-                trip_mask_s3[6] : best_five[4:2] <= {3{4'd8}};
-                trip_mask_s3[5] : best_five[4:2] <= {3{4'd7}};
-                trip_mask_s3[4] : best_five[4:2] <= {3{4'd6}};
-                trip_mask_s3[3] : best_five[4:2] <= {3{4'd5}};
-                trip_mask_s3[2] : best_five[4:2] <= {3{4'd4}};
-                trip_mask_s3[1] : best_five[4:2] <= {3{4'd3}};
-                trip_mask_s3[0] : best_five[4:2] <= {3{4'd2}};
-            endcase
-
-            for (int i = 12; i >= 0; i--) begin
-                if (trip_mask_s3[i] != rank_mask_s3[i]) begin
-                    if (!found[1]) begin
-                        best_five[1] <= 4'(i + 2);
-                        found[1] = 1;
-                    end else if (!found[0]) begin
-                        best_five[0] <= 4'(i + 2);
-                        found[0] = 1;
-                    end
-                end
-            end
+            best_five <= trip_five;
         end
-        category_mask_s3[2] : begin
-            automatic logic first_found = '0;
-            automatic logic second_found = '0;
-            automatic logic found = 0;
-            automatic logic [1:0] j = '0;
+        category_mask_s4[2] : begin
             rank <= TWO_PAIR;
-
-            for (int i = 12; i >= 0; i--) begin
-                if (pair_mask_s3[i]) begin
-                    if (!first_found) begin
-                        best_five[4:3] <= {2{4'(i + 2)}};
-                        first_found = 1;
-                    end else if (!second_found) begin
-                        best_five[2:1] <= {2{4'(i + 2)}};
-                        second_found = 1;
-                    end
-                end
-            end
-
-            for (int i = 12; i >= 0; i--) begin
-                if (!found) begin
-                    if (pair_mask_s3[i]) begin
-                        j = j + 1;
-                        if (j == 3) begin
-                            best_five[0] <= 4'(i + 2);
-                            found = 1;
-                        end
-                    end else if (rank_mask_s3[i] != pair_mask_s3[i]) begin
-                        best_five[0] <= 4'(i + 2);
-                        found = 1;
-                    end
-                end
-            end
+            best_five <= two_pair_five;
         end
-        category_mask_s3[1] : begin
-            automatic logic[2:0] found = '0;
+        category_mask_s4[1] : begin
             rank <= PAIR;
-
-            case(1'b1)
-                pair_mask_s3[12] : best_five[4:3] <= {2{4'd14}};
-                pair_mask_s3[11] : best_five[4:3] <= {2{4'd13}};
-                pair_mask_s3[10] : best_five[4:3] <= {2{4'd12}};
-                pair_mask_s3[9] : best_five[4:3] <= {2{4'd11}};
-                pair_mask_s3[8] : best_five[4:3] <= {2{4'd10}};
-                pair_mask_s3[7] : best_five[4:3] <= {2{4'd9}};
-                pair_mask_s3[6] : best_five[4:3] <= {2{4'd8}};
-                pair_mask_s3[5] : best_five[4:3] <= {2{4'd7}};
-                pair_mask_s3[4] : best_five[4:3] <= {2{4'd6}};
-                pair_mask_s3[3] : best_five[4:3] <= {2{4'd5}};
-                pair_mask_s3[2] : best_five[4:3] <= {2{4'd4}};
-                pair_mask_s3[1] : best_five[4:3] <= {2{4'd3}};
-                pair_mask_s3[0] : best_five[4:3] <= {2{4'd2}};
-            endcase
-
-            for (int i = 12; i >= 0; i--) begin
-                if (pair_mask_s3[i] != rank_mask_s3[i]) begin
-                    if (!found[2]) begin
-                        best_five[2] <= 4'(i + 2);
-                        found[2] = 1;
-                    end else if (!found[1]) begin
-                        best_five[1] <= 4'(i + 2);
-                        found[1] = 1;
-                    end else if (!found[0]) begin
-                        best_five[0] <= 4'(i + 2);
-                        found[0] = 1;
-                    end
-                end
-            end
+            best_five <= pair_five;
         end
-        default : begin
-            automatic logic[4:0] found = '0;
+        category_mask_s4[0] : begin
             rank <= HIGH_CARD;
-
-            for (int i = 12; i >= 0; i--) begin
-                if (rank_mask_s3[i]) begin
-                    if (!found[4]) begin
-                        best_five[4] <= 4'(i + 2);
-                        found[4] = 1;
-                    end else if (!found[3]) begin
-                        best_five[3] <= 4'(i + 2);
-                        found[3] = 1;
-                    end else if (!found[2]) begin
-                        best_five[2] <= 4'(i + 2);
-                        found[2] = 1;
-                    end else if (!found[1]) begin
-                        best_five[1] <= 4'(i + 2);
-                        found[1] = 1;
-                    end else if (!found[0]) begin
-                        best_five[0] <= 4'(i + 2);
-                        found[0] = 1;
-                    end
-                end
-            end
+            best_five <= high_five;
         end
     endcase
 end
