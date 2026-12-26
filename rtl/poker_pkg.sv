@@ -10,10 +10,10 @@ typedef enum logic[1:0] {
 
 // Deck struct, bitmask used; 0 = unused | 1 = used
 typedef struct packed {
-    logic clubs[12:0];
-    logic spades[12:0];
-    logic hearts[12:0];
-    logic diamonds[12:0];
+    logic [12:0] clubs;
+    logic [12:0] spades;
+    logic [12:0] hearts;
+    logic [12:0] diamonds;
 } deck_t;
 
 // Hand struct
