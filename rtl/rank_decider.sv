@@ -34,15 +34,11 @@ always_ff @(posedge clk) begin
     end
 end
 
-logic [12:0] rank_mask_s1;
-deckt_t deck_s1;
-logic [12:0][2:0] rank_count_s1;
-logic [3:0] suit_count_s1;
+
+deck_t deck_s1;
 always_ff @(posedge clk) begin
-    rank_mask_s1 <= rank_mask; // Pipeline registers
+    // Pipeline register
     deck_s1 <= deck;
-    rank_count_s1 <= rank_count;
-    suit_count_s1 <= suit_count;
 
     rank_mask <= deck.spades | deck.clubs | deck.hearts | deck.diamonds; // Get all unique avaliable cards
 
@@ -76,35 +72,19 @@ always_ff @(posedge clk) begin
 end
 
 logic [12:0] rank_mask_s2;
-logic [12:0][2:0] rank_count_s2;
-logic [9:0] category_mask_s2;
-logic [12:0] pair_mask_s2;
-logic [12:0] trip_mask_s2;
-logic [12:0] straight_mask_s2;
-logic [3:0] suit_count_s2;
-logic [12:0] flush_13_s2;
-logic [12:0] quad_mask_s2;
 always_ff @(posedge clk) begin
-    rank_mask_s2 <= rank_mask_s1;
-    rank_count_s2 <= rank_count_s1;
-    suit_count_s2 <= suit_count_s1;
-    category_mask_s2 <= category_mask;
-    pair_mask_s2 <= pair_mask;
-    trip_mask_s2 <= trip_mask;
-    quad_mask_s2 <= quad_mask;
-    flush_13_s2 <= flush_13;
-    straight_mask_s2 <= straight_mask;
+    rank_mask_s2 <= rank_mask;
 
     category_mask[0] <= 1; // Automatically set the high card bit
 
     // Check for pair
-    if (rank_count_s1[12] == 2 || rank_count_s1[11] == 2 || rank_count_s1[10] == 2 || rank_count_s1[9] == 2 || rank_count_s1[8] == 2 || rank_count_s1[7] == 2 || rank_count_s1[6] == 2 || rank_count_s1[5] == 2 ||
-        rank_count_s1[4] == 2 || rank_count_s1[3] == 2 || rank_count_s1[2] == 2 || rank_count_s1[1] == 2 || rank_count_s1[0] == 2) begin
+    if (rank_count[12] == 2 || rank_count[11] == 2 || rank_count[10] == 2 || rank_count[9] == 2 || rank_count[8] == 2 || rank_count[7] == 2 || rank_count[6] == 2 || rank_count[5] == 2 ||
+        rank_count[4] == 2 || rank_count[3] == 2 || rank_count[2] == 2 || rank_count[1] == 2 || rank_count[0] == 2) begin
 
         // Log every pair in a bit mask for best pair if 1+ opponents has a better pair
         // Also used to decide if there is a two-pair
         for (int i = 0; i <= 12; i++) begin
-            if (rank_count_s1[i] == 2) begin
+            if (rank_count[i] == 2) begin
                 pair_mask[i] <= 1;
             end else begin
                 pair_mask[i] <= 0;
@@ -114,15 +94,16 @@ always_ff @(posedge clk) begin
         category_mask[1] <= 1;
     end else begin
         category_mask[1] <= 0;
+        pair_mask <= '0;
     end
 
     // Check for trips
-    if (rank_count_s1[12] == 3 || rank_count_s1[11] == 3 || rank_count_s1[10] == 3 || rank_count_s1[9] == 3 || rank_count_s1[8] == 3 || rank_count_s1[7] == 3 || rank_count_s1[6] == 3 || rank_count_s1[5] == 3 ||
-        rank_count_s1[4] == 3 || rank_count_s1[3] == 3 || rank_count_s1[2] == 3 || rank_count_s1[1] == 3 || rank_count_s1[0] == 3) begin
+    if (rank_count[12] == 3 || rank_count[11] == 3 || rank_count[10] == 3 || rank_count[9] == 3 || rank_count[8] == 3 || rank_count[7] == 3 || rank_count[6] == 3 || rank_count[5] == 3 ||
+        rank_count[4] == 3 || rank_count[3] == 3 || rank_count[2] == 3 || rank_count[1] == 3 || rank_count[0] == 3) begin
 
         // Keep track of trips for full house and best trips purposes
         for (int i = 0; i <= 12; i++) begin
-            if (rank_count_s1[i] == 3) begin
+            if (rank_count[i] == 3) begin
                 trip_mask[i] <= 1;
             end else begin
                 trip_mask[i] <= 0;
@@ -132,27 +113,30 @@ always_ff @(posedge clk) begin
         category_mask[3] <= 1;
     end else begin
         category_mask[3] <= 0;
+        trip_mask <= '0;
     end
 
     // Check straight
     case (5'b11111)
-        rank_mask_s1[12:8], rank_mask_s1[11:7],
-        rank_mask_s1[10:6], rank_mask_s1[9:5],
-        rank_mask_s1[8:4], rank_mask_s1[7:3],
-        rank_mask_s1[6:2], rank_mask_s1[5:1],
-        rank_mask_s1[4:0], {rank_mask_s1[12], rank_mask_s1[3:0]} : begin
+        rank_mask[12:8], rank_mask[11:7],
+        rank_mask[10:6], rank_mask[9:5],
+        rank_mask[8:4], rank_mask[7:3],
+        rank_mask[6:2], rank_mask[5:1],
+        rank_mask[4:0], {rank_mask[12], rank_mask[3:0]} : begin
 
             // Find the high card of each straight and log it
             for (int i = 12; i >= 4; i--) begin
-                if (rank_mask_s1[i -: 5] == '1) begin
+                if (rank_mask[i -: 5] == '1) begin
                     straight_mask[i] <= 1;
                 end else begin
                     straight_mask[i] <= 0;
                 end
             end
 
-            if ({rank_mask_s1[12], rank_mask_s1[3:0]} == '1) begin
+            if ({rank_mask[12], rank_mask[3:0]} == '1) begin
                 straight_mask[3] <= 1;
+            end else begin
+                straight_mask[3] <= 0;
             end
 
             category_mask[4] <= 1;
@@ -164,12 +148,12 @@ always_ff @(posedge clk) begin
     endcase
 
     // Check flush
-    if (suit_count_s1[3] || suit_count_s1[2] || suit_count_s1[1] || suit_count_s1[0]) begin
+    if (suit_count[3] || suit_count[2] || suit_count[1] || suit_count[0]) begin
         unique case(1'b1) // Using unique case so make this just 4 seperate registers so its O(1) as only one of them can be true
-            suit_count_s1[3] : flush_13 <= deck_s1.diamonds & rank_mask_s1;
-            suit_count_s1[2] : flush_13 <= deck_s1.hearts & rank_mask_s1;
-            suit_count_s1[1] : flush_13 <= deck_s1.spades & rank_mask_s1;
-            suit_count_s1[0] : flush_13 <= deck_s1.clubs & rank_mask_s1;
+            suit_count[3] : flush_13 <= deck_s1.diamonds;
+            suit_count[2] : flush_13 <= deck_s1.hearts;
+            suit_count[1] : flush_13 <= deck_s1.spades;
+            suit_count[0] : flush_13 <= deck_s1.clubs;
         endcase
         category_mask[5] <= 1;
     end else begin
@@ -178,11 +162,11 @@ always_ff @(posedge clk) begin
     end
 
     // Check quads
-    if (rank_count_s1[12] == 4 || rank_count_s1[11] == 4 || rank_count_s1[10] == 4 || rank_count_s1[9] == 4 || rank_count_s1[8] == 4 || rank_count_s1[7] == 4 || rank_count_s1[6] == 4 || rank_count_s1[5] == 4 ||
-        rank_count_s1[4] == 4 || rank_count_s1[3] == 4 || rank_count_s1[2] == 4 || rank_count_s1[1] == 4 || rank_count_s1[0] == 4) begin
+    if (rank_count[12] == 4 || rank_count[11] == 4 || rank_count[10] == 4 || rank_count[9] == 4 || rank_count[8] == 4 || rank_count[7] == 4 || rank_count[6] == 4 || rank_count[5] == 4 ||
+        rank_count[4] == 4 || rank_count[3] == 4 || rank_count[2] == 4 || rank_count[1] == 4 || rank_count[0] == 4) begin
 
         for (int i = 0; i <= 12; i++) begin
-            if (rank_count_s1[i] == 4) begin
+            if (rank_count[i] == 4) begin
                 quad_mask[i] <= 1;
             end else begin
                 quad_mask[i] <= 0;
@@ -192,6 +176,7 @@ always_ff @(posedge clk) begin
         category_mask[7] <= 1;
     end else begin
         category_mask[7] <= 0;
+        quad_mask <= '0;
     end
 end
 
@@ -210,59 +195,55 @@ logic [9:0] category_mask_s3;
 logic [12:0] trip_mask_s3;
 logic [12:0] straight_mask_s3;
 logic [12:0] flush_13_s3;
-logic [12:0] straight_flush_mask_s3;
 logic [12:0] rank_mask_s3;
-logic [12:0] pair_mask_s3;
 logic [12:0] quad_mask_s3;
 always_ff @(posedge clk) begin
-    pair_mask_s3 <= pair_mask_s2;
-    category_mask_s3 <= category_mask_s2;
-    trip_mask_s3 <= trip_mask_s2;
-    straight_mask_s3 <= straight_mask_s2;
-    flush_13_s3 <= flush_13_s2;
-    straight_flush_mask_s3 <= straight_flush_mask;
+    pair_mask_s3 <= pair_mask;
+    category_mask_s3 <= category_mask;
+    trip_mask_s3 <= trip_mask;
+    straight_mask_s3 <= straight_mask;
+    flush_13_s3 <= flush_13;
     rank_mask_s3 <= rank_mask_s2;
-    pair_mask_s3 <= pair_mask_s2;
-    quad_mask_s3 <= quad_mask_s2;
+    quad_mask_s3 <= quad_mask;
 
     // Check for two pair
-    if ($countones(pair_mask_s2) > 1) begin
-        category_mask_s2[2] <= 1;
+    if ($countones(pair_mask) > 1) begin
+        category_mask_s3[2] <= 1;
     end else begin
-        category_mask_s2[2] <= 0;
+        category_mask_s3[2] <= 0;
     end
 
     // Check for full house
-    if (category_mask_s2[3] && (category_mask_s2[1] || $countones(trip_mask_s2) > 1)) begin // Full house can either come from a set of trips and pair or 2 trips
-        category_mask_s2[6] <= 1; // No need to check overlaps of pairs and trips as they don't overlap in the masks
+    if (category_mask[3] && (category_mask[1] || $countones(trip_mask) > 1)) begin // Full house can either come from a set of trips and pair or 2 trips
+        category_mask_s3[6] <= 1; // No need to check overlaps of pairs and trips as they don't overlap in the masks
     end else begin
-        category_mask_s2[6] <= 0;
+        category_mask_s3[6] <= 0;
     end
 
     // Checking for straight flushes
-    if (category_mask_s2[4] && category_mask_s2[5]) begin
+    if (category_mask[4] && category_mask[5]) begin
         for (int i = 11; i >= 4; i--) begin
-            if (straight_mask_s2[i] && flush_13_s2[i-:5]) begin
+            if (straight_mask[i] && flush_13[i-:5] == '1) begin
                 straight_flush_mask[i] <= 1;
             end else begin
                 straight_flush_mask[i] <= 0;
             end
         end
 
-        if (straight_mask_s2[3] && {flush_13_s2[12], flush_13_s2[3:0]} == '1) begin
+        if (straight_mask[3] && {flush_13[12], flush_13[3:0]} == '1) begin
             straight_flush_mask[3] <= 1;
         end else begin
             straight_flush_mask[3] <= 0;
         end
 
         // This is specfic for royal flushes
-        if (straight_mask_s2[12] && flush_13_s2[12:8] == '1) begin
-            category_mask_s2[9] <= 1;
+        if (straight_mask[12] && flush_13[12:8] == '1) begin
+            category_mask_s3[9] <= 1;
         end else begin
-            category_mask_s2[9] <= 0;
+            category_mask_s3[9] <= 0;
         end
     end else begin
-        category_mask_s2[9:8] <= '0;
+        category_mask_s3[9:8] <= '0;
         straight_flush_mask <= 0;
     end
 end
@@ -283,21 +264,22 @@ always_ff @(posedge clk) begin
             rank <= ROYAL_FLUSH;
             best_five <= {4'd14, 4'd13, 4'd12, 4'd11, 4'd10};
         end
-        $countones(straight_flush_mask_s3) > 0 : begin
+        $countones(straight_flush_mask) > 0 : begin
             rank <= STRAIGHT_FLUSH;
             case(1'b1)
-                straight_flush_mask_s3[11] : best_five <= {4'd13, 4'd12, 4'd11, 4'd10, 4'd9};
-                straight_flush_mask_s3[10] : best_five <= {4'd12, 4'd11, 4'd10, 4'd9, 4'd8};
-                straight_flush_mask_s3[9] : best_five <= {4'd11, 4'd10, 4'd9, 4'd8, 4'd7};
-                straight_flush_mask_s3[8] : best_five <= {4'd10, 4'd9, 4'd8, 4'd7, 4'd6};
-                straight_flush_mask_s3[7] : best_five <= {4'd9, 4'd8, 4'd7, 4'd6, 4'd5};
-                straight_flush_mask_s3[6] : best_five <= {4'd8, 4'd7, 4'd6, 4'd5, 4'd4};
-                straight_flush_mask_s3[5] : best_five <= {4'd7, 4'd6, 4'd5, 4'd4, 4'd3};
-                straight_flush_mask_s3[4] : best_five <= {4'd6, 4'd5, 4'd4, 4'd3, 4'd2};
-                straight_flush_mask_s3[3] : best_five <= {4'd5, 4'd4, 4'd3, 4'd2, 4'd14};
+                straight_flush_mask[11] : best_five <= {4'd13, 4'd12, 4'd11, 4'd10, 4'd9};
+                straight_flush_mask[10] : best_five <= {4'd12, 4'd11, 4'd10, 4'd9, 4'd8};
+                straight_flush_mask[9] : best_five <= {4'd11, 4'd10, 4'd9, 4'd8, 4'd7};
+                straight_flush_mask[8] : best_five <= {4'd10, 4'd9, 4'd8, 4'd7, 4'd6};
+                straight_flush_mask[7] : best_five <= {4'd9, 4'd8, 4'd7, 4'd6, 4'd5};
+                straight_flush_mask[6] : best_five <= {4'd8, 4'd7, 4'd6, 4'd5, 4'd4};
+                straight_flush_mask[5] : best_five <= {4'd7, 4'd6, 4'd5, 4'd4, 4'd3};
+                straight_flush_mask[4] : best_five <= {4'd6, 4'd5, 4'd4, 4'd3, 4'd2};
+                straight_flush_mask[3] : best_five <= {4'd5, 4'd4, 4'd3, 4'd2, 4'd14};
             endcase
         end
         category_mask_s3[7] : begin
+            automatic logic found = 0;
             rank <= QUADS;
 
             unique case(1'b1)
@@ -317,7 +299,6 @@ always_ff @(posedge clk) begin
             endcase
 
             // Anytime you see a loop like this (when we do quads, trips, two pair, pair, and high card) its to know if we have ties we can see who wins based off the kickers
-            automatic logic found = 0;
             for (int i = 12; i >= 0; i--) begin
                 if (!found && quad_mask_s3[i] != rank_mask_s3[i]) begin
                     best_five[0] <= 4'(i + 2);
@@ -326,9 +307,8 @@ always_ff @(posedge clk) begin
             end
         end
         category_mask_s3[6] : begin
-            rank <= FULL_HOUSE;
-
             automatic logic [1:0] found = '0;
+            rank <= FULL_HOUSE;
 
             if ($countones(trip_mask_s3) > 1) begin
                 for (int i = 12; i >= 0; i--) begin
@@ -365,8 +345,9 @@ always_ff @(posedge clk) begin
             end
         end
         category_mask_s3[5] : begin
-            rank <= FLUSH;
             automatic logic[4:0] found = '0;
+            rank <= FLUSH;
+
             for (int i = 12; i >= 0; i--) begin
                 if (flush_13_s3[i]) begin
                     if (!found[4]) begin
@@ -405,6 +386,7 @@ always_ff @(posedge clk) begin
             endcase
         end
         category_mask_s3[3] : begin
+            automatic logic[1:0] found = '0;
             rank <= TRIPS;
 
             case(1'b1)
@@ -423,8 +405,6 @@ always_ff @(posedge clk) begin
                 trip_mask_s3[0] : best_five[4:2] <= {3{4'd2}};
             endcase
 
-            automatic logic[1:0] found = '0;
-
             for (int i = 12; i >= 0; i--) begin
                 if (trip_mask_s3[i] != rank_mask_s3[i]) begin
                     if (!found[1]) begin
@@ -438,10 +418,11 @@ always_ff @(posedge clk) begin
             end
         end
         category_mask_s3[2] : begin
-            rank <= TWO_PAIR;
-
             automatic logic first_found = '0;
             automatic logic second_found = '0;
+            automatic logic found = 0;
+            automatic logic [1:0] j = '0;
+            rank <= TWO_PAIR;
 
             for (int i = 12; i >= 0; i--) begin
                 if (pair_mask_s3[i]) begin
@@ -455,11 +436,9 @@ always_ff @(posedge clk) begin
                 end
             end
 
-            automatic logic found = 0;
-            automatic logic [1:0] j = '0;
             for (int i = 12; i >= 0; i--) begin
                 if (!found) begin
-                    if (rank_mask_s3[i] == pair_mask_s3[i]) begin
+                    if (pair_mask_s3[i]) begin
                         j = j + 1;
                         if (j == 3) begin
                             best_five[0] <= 4'(i + 2);
@@ -473,6 +452,7 @@ always_ff @(posedge clk) begin
             end
         end
         category_mask_s3[1] : begin
+            automatic logic[2:0] found = '0;
             rank <= PAIR;
 
             case(1'b1)
@@ -491,7 +471,6 @@ always_ff @(posedge clk) begin
                 pair_mask_s3[0] : best_five[4:3] <= {2{4'd2}};
             endcase
 
-            automatic logic[2:0] found = '0;
             for (int i = 12; i >= 0; i--) begin
                 if (pair_mask_s3[i] != rank_mask_s3[i]) begin
                     if (!found[2]) begin
@@ -508,9 +487,9 @@ always_ff @(posedge clk) begin
             end
         end
         default : begin
+            automatic logic[4:0] found = '0;
             rank <= HIGH_CARD;
 
-            automatic logic[4:0] found = '0;
             for (int i = 12; i >= 0; i--) begin
                 if (rank_mask_s3[i]) begin
                     if (!found[4]) begin
