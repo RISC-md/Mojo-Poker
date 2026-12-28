@@ -1,0 +1,10 @@
+# Verilator Build
+obj_dir/
+
+# Waveform dumps
+*.vcd
+*.fst
+*.ghw
+
+# GTKWave
+*.gtkw
